@@ -90,11 +90,14 @@ volumes:
     name: signal-cli-data
 
 networks:
-  # Private: signal-cli <-> bridge only.
+  # Private: signal-cli <-> bridge only. NOT `internal: true` - that would
+  # remove the default gateway and with it all egress, and the signal-cli
+  # daemon must reach Signal's servers (websocket, attachment CDN).
+  # Isolation here is by absence of peers: signal-cli is only on this network,
+  # nothing is published to the host, and no other project joins it.
   private:
     name: signal-bridge-private
     driver: bridge
-    internal: true
   # The existing Chatwoot compose network, created by the chatwoot project.
   # docker compose -f ... up will fail if this network does not exist yet.
   chatwoot:

@@ -103,8 +103,10 @@ The `signal-cli-data` volume (keys, session) is untouched by updates.
 ## 6. Notes and limits
 
 - No ports are published to the host. signal-cli has no auth and no TLS; its
-  only network is `signal-bridge-private` (`internal: true`), where the only
-  peer is the bridge. Never add it to `chatwoot_default` or publish 8080.
+  only network is `signal-bridge-private`, where the only other container is the
+  bridge. Never add it to `chatwoot_default` or publish 8080. (That network is
+  NOT `internal: true`: signal-cli needs egress to Signal's servers, so it has
+  a normal default gateway — the isolation is the absence of any other peer.)
 - The bridge is not reachable from the host (no published port); use
   `docker compose exec bridge ...` or the logs.
 - The healthcheck uses bash's `/dev/tcp` (the packaging image is
