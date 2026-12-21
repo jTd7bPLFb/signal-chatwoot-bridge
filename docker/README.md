@@ -51,6 +51,9 @@ on `chatwoot_default`; the plain service name `bridge` resolves there too
 
 ## 3. First-time Signal registration (interactive, once)
 
+`+E164` below is a placeholder for the number in E.164 format: `+` + country
+code + subscriber digits, no spaces (`+50760001234`, not `+507 6000 1234`).
+
 The signal-cli daemon does not expose `register`/`verify` over JSON-RPC, so the
 initial number registration is a one-off interactive `docker compose run`:
 
@@ -99,6 +102,30 @@ docker compose up -d signal-cli bridge
 ```
 
 The `signal-cli-data` volume (keys, session) is untouched by updates.
+
+## 5a. Removing the number
+
+Three separate operations:
+
+```bash
+# 1. server side: deactivate the account (stops all traffic). `register` again
+#    reactivates it without an SMS as long as the local data still exists.
+docker compose run --rm signal-cli -a +E164 unregister
+
+# 2. local state: wipe it. Then the volume too, for a clean slate:
+docker compose down
+docker volume rm signal-cli-data
+
+# 3. remove SIGNAL_NUMBER from .env; the bridge cannot send after this.
+```
+
+- `unregister` only removes this device's registration. Deleting the Signal
+  *account* permanently is a Signal-app action on the phone that owns it; an
+  unregistered (not deleted) account still owns the number on Signal's side for
+  a while.
+- Chatwoot is not touched: contacts and conversations stay, the API inbox just
+  stops receiving. Delete the inbox / repoint the webhook if retiring the
+  number.
 
 ## 6. Notes and limits
 

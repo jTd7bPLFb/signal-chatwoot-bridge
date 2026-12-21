@@ -33,6 +33,10 @@ Chatwoot (Docker)  ──►  socat on compose gateway IP  ──►  127.0.0.1:
   cannot receive SMS/voice verification). A VoIP number that accepts SMS or a
   landline that accepts a voice call works. Signal offers a voice call
   fallback for verification.
+- **`+E164` everywhere in this file is a placeholder** for that number in E.164
+  format: `+` + country calling code + subscriber number, digits only, no
+  spaces/dashes. Panama (507) example: `+50760001234` (not `+507 6000 1234`).
+  Signal requires the leading `+`.
 - Latest release at time of writing: **signal-cli 0.14.11**. Pick
   `signal-cli-<ver>-Linux-native.tar.gz` (no Java needed) or the JVM bundle
   (needs Java 21+).
@@ -62,6 +66,36 @@ sudo -u signal -H signal-cli -a +E164 verify 123456
 
 Data lives under `/var/lib/signal/.local/share/signal-cli` (HOME of the
 service user).
+
+### Removing the number
+
+Three separate operations — they do not imply each other:
+
+```bash
+# 1. server side: deactivate the account for this number (stops all traffic).
+#    By default this only deactivates: `register` again reactivates it WITHOUT
+#    an SMS as long as the local data still exists. For a primary device it
+#    means other users can no longer message this number.
+sudo -u signal -H signal-cli -a +E164 unregister
+
+# 2. local state: delete the account data on this host. Only after unregister.
+#    Not undoable without re-registering (and re-verifying by SMS).
+sudo -u signal -H signal-cli -a +E164 deleteLocalAccountData
+
+# 3. stop feeding the bridge: remove SIGNAL_NUMBER from .env, stop the units.
+```
+
+Notes:
+
+- Deleting the Signal *account* permanently is a Signal-app action (from the
+  phone that owns it); `unregister` here only removes this device's
+  registration. An unregistered (but not deleted) account still owns the number
+  on Signal's side for a while.
+- With Docker (see `docker/README.md`): `docker compose run --rm signal-cli -a +E164 unregister`,
+  then `docker compose down` and `docker volume rm signal-cli-data` for a full
+  clean slate.
+- Chatwoot is not touched: contacts/conversations stay; the API inbox simply
+  stops receiving. Delete the inbox or repoint the webhook if retiring the number.
 
 ## 2. signal-cli daemon
 
