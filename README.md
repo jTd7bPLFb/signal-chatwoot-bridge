@@ -18,7 +18,7 @@ Chatwoot has no Signal channel. The bridge plugs that gap: Signal messages land 
 
 ## What it does
 
-- **Signal → Chatwoot**: every inbound message creates or reuses a contact (identifier `signal:+E164`) and an open conversation in the API inbox, then posts an incoming message. Inbound attachments are fetched via `getAttachment` and posted as multipart `attachments[]`.
+- **Signal → Chatwoot**: every inbound message creates or reuses a contact (identifier `signal:+E164`, or `signal-aci:<uuid>` for a numberless Signal Login sender) and an open conversation in the API inbox, then posts an incoming message. Inbound attachments are fetched via `getAttachment` and posted as multipart `attachments[]`.
 - **Chatwoot → Signal**: the API inbox webhook fires `message_created` for agent replies; outgoing messages (not private notes, not our own echo) are sent via `POST /api/v1/rpc` `send`, with attachments as `data:` URIs.
 - **Loop guard**: bridge-posted messages carry `content_attributes.signal_bridge=true`; the webhook handler ignores those and `private=true` notes.
 - **No polling**: inbound is an SSE subscription to `/api/v1/events` with `Last-Event-ID` reconnect replay (signal-cli buffers the last 1000 events).
@@ -63,7 +63,7 @@ See [`INSTALL.md`](INSTALL.md) — signal-cli 0.14.11 native bundle, systemd uni
 ## Limits
 
 - **1:1 only** — Signal groups are ignored.
-- A sender with only a UUID (no phone number) is skipped: the bridge addresses recipients by number.
+- Senders with a number are keyed `signal:+E164`; **numberless** senders (Signal Login, ACI only) are keyed `signal-aci:<uuid>`, have no phone_number, and are replied to by UUID — signal-cli accepts a UUID as recipient.
 - A crash window exists: signal-cli's SSE buffer is in memory (1000 events); messages arriving while the daemon itself is down are lost (Signal has acked them).
 - Attachments are capped at `MAX_ATTACHMENT_MB` (default 50), in memory in both directions.
 

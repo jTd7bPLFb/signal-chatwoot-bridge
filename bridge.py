@@ -83,7 +83,10 @@ ALLOW_SENDERS = {s.strip() for s in os.getenv("ALLOW_SENDERS", "").split(",") if
 
 # Chatwoot contact identifier prefix - keeps Signal contacts from colliding
 # with WhatsApp / email contacts on the same account.
+#   E.164 senders   -> signal:+15557770000
+#   numberless (ACI) -> signal-aci:<uuid>
 IDENTIFIER_PREFIX = os.getenv("IDENTIFIER_PREFIX", "signal:")
+ACI_IDENTIFIER_PREFIX = os.getenv("ACI_IDENTIFIER_PREFIX", "signal-aci:")
 
 # Marker written into our own Chatwoot messages so the webhook can skip them.
 OUTGOING_ATTR = "signal_bridge"
@@ -160,8 +163,14 @@ async def cw_request(client: httpx.AsyncClient, method: str, path: str,
         return None
 
 
-async def cw_find_contact(client: httpx.AsyncClient, phone: str) -> dict | None:
-    ident = IDENTIFIER_PREFIX + phone
+def _identifier_for(addr: str, kind: str) -> str:
+    """Chatwoot contact identifier for a Signal peer.
+    kind 'phone' (E.164) -> signal:+E164 ; kind 'aci' -> signal-aci:<uuid>."""
+    return (IDENTIFIER_PREFIX + addr) if kind == "phone" else (ACI_IDENTIFIER_PREFIX + addr)
+
+
+async def cw_find_contact(client: httpx.AsyncClient, addr: str, kind: str) -> dict | None:
+    ident = _identifier_for(addr, kind)
     res = await cw_request(client, "GET", "/contacts/search", params={"q": ident})
     items = (res or {}).get("payload", []) if isinstance(res, dict) else []
     if isinstance(items, dict):            # some versions wrap in a dict
@@ -171,23 +180,26 @@ async def cw_find_contact(client: httpx.AsyncClient, phone: str) -> dict | None:
             continue
         if c.get("identifier") == ident:
             return c
-        if c.get("phone_number") == phone:
+        if kind == "phone" and c.get("phone_number") == addr:
             return c
     return None
 
 
-async def cw_ensure_contact(client: httpx.AsyncClient, phone: str,
+async def cw_ensure_contact(client: httpx.AsyncClient, addr: str, kind: str,
                             name: str | None = None) -> int | None:
-    contact = await cw_find_contact(client, phone)
+    contact = await cw_find_contact(client, addr, kind)
     if contact:
         return contact.get("id")
-    ident = IDENTIFIER_PREFIX + phone
-    payload = {
+    ident = _identifier_for(addr, kind)
+    payload: dict[str, Any] = {
         "inbox_id": INBOX_ID,
-        "name": name or phone,
+        "name": name or addr,
         "identifier": ident,
-        "phone_number": phone,
     }
+    # A numberless (ACI) sender has no phone number - omit the field rather
+    # than send an empty one, which Chatwoot would treat as "cleared".
+    if kind == "phone":
+        payload["phone_number"] = addr
     res = await cw_request(client, "POST", "/contacts", json=payload)
     if isinstance(res, dict):
         p = res.get("payload") or {}
@@ -196,7 +208,7 @@ async def cw_ensure_contact(client: httpx.AsyncClient, phone: str,
             c = p if isinstance(p, dict) else {}
         if c.get("id"):
             return c["id"]
-    contact = await cw_find_contact(client, phone)   # race / already exists
+    contact = await cw_find_contact(client, addr, kind)   # race / already exists
     return contact.get("id") if contact else None
 
 
@@ -340,9 +352,38 @@ def _phone_of(addr: Any) -> str | None:
     return None
 
 
+def _uuid_of(addr: Any) -> str | None:
+    """ACI/UUID of a peer: sourceUuid / sourceAddress.uuid / a bare UUID
+    string. Returns a lowercase uuid string if present."""
+    if isinstance(addr, str):
+        s = addr.strip()
+        # a plain string that is not an E.164 is either an ACI (uuid-shaped)
+        # or something we cannot address - accept the uuid shape only.
+        if s.startswith("+"):
+            return None
+        if len(s) == 36 and s.count("-") == 4:
+            return s.lower()
+        if len(s) == 32 and all(c in "0123456789abcdefABCDEF" for c in s):
+            return s.lower()
+        return None
+    if isinstance(addr, dict):
+        for k in ("sourceUuid", "uuid", "aci", "source"):
+            v = addr.get(k)
+            if v:
+                u = _uuid_of(v)
+                if u:
+                    return u
+    return None
+
+
 def extract_inbound(msg: dict) -> dict | None:
     """Normalize a signal-cli receive notification into
-    {phone, name, text, attachments, ts, group} or None if ignored.
+    {kind, addr, phone, uuid, name, text, attachments, ts, group} or None.
+
+    kind is 'phone' for an E.164 sender (addr = +E164) or 'aci' for a
+    numberless (Signal Login) sender (addr = UUID). `phone` is empty / None
+    for the ACI case. `addr` is always the string to use as a Signal address
+    (recipient for send/getAttachment).
 
     msg may be the JSON-RPC notification {"method":"receive","params":{...}}
     or the bare envelope object (params).
@@ -368,16 +409,28 @@ def extract_inbound(msg: dict) -> dict | None:
         return None
     phone = _phone_of(env.get("sourceNumber") or env.get("source")
                       or env.get("sourceAddress"))
+    uuid = None
     if not phone:
-        log.debug("skipping message without an E164 source")
+        # numberless sender (Signal Login): the ACI is the address
+        uuid = _uuid_of(env.get("sourceUuid") or env.get("source_address")
+                        or env.get("sourceAddress") or env.get("source"))
+    if phone:
+        kind, addr = "phone", phone
+    elif uuid:
+        kind, addr = "aci", uuid
+    else:
+        log.debug("skipping message without an E164 source or ACI")
         return None
-    if phone in IGNORE_SENDERS:
+    if addr in IGNORE_SENDERS or phone in IGNORE_SENDERS:
         return None
-    if ALLOW_SENDERS and phone not in ALLOW_SENDERS:
+    if ALLOW_SENDERS and addr not in ALLOW_SENDERS and phone not in ALLOW_SENDERS:
         return None
     return {
+        "kind": kind,
+        "addr": addr,
         "phone": phone,
-        "name": env.get("sourceName") or env.get("source_name") or phone,
+        "uuid": uuid,
+        "name": env.get("sourceName") or env.get("source_name") or addr,
         "text": text or "",
         "attachments": attachments,
         "ts": env.get("timestamp") or data.get("timestamp"),
@@ -388,14 +441,15 @@ def extract_inbound(msg: dict) -> dict | None:
 async def _inbound_files(client: httpx.AsyncClient, item: dict) -> list[tuple[str, bytes, str]]:
     """Download the inbound Signal attachments; failures are skipped."""
     files: list[tuple[str, bytes, str]] = []
+    recipient = item["addr"]          # E.164, or the ACI for numberless senders
     for i, att in enumerate(item.get("attachments") or []):
         if not isinstance(att, dict):
             continue
         att_id = att.get("id")
         mime = att.get("contentType") or "application/octet-stream"
-        raw = await sig_get_attachment(client, att_id, item["phone"])
+        raw = await sig_get_attachment(client, att_id, recipient)
         if raw is None:
-            log.warning("attachment %s from %s could not be fetched", att_id, item["phone"])
+            log.warning("attachment %s from %s could not be fetched", att_id, recipient)
             continue
         fname = _safe_name(att.get("filename"), f"attachment-{i + 1}{_ext_for(mime)}")
         files.append((fname, raw, mime))
@@ -406,12 +460,12 @@ async def handle_inbound(client: httpx.AsyncClient, msg: dict) -> None:
     item = extract_inbound(msg)
     if not item:
         return
-    phone = item["phone"]
-    log.info("inbound from=%s chars=%d attachments=%d",
-             phone, len(item["text"]), len(item["attachments"] or []))
-    contact_id = await cw_ensure_contact(client, phone, item["name"])
+    addr, kind = item["addr"], item["kind"]
+    log.info("inbound %s=%s chars=%d attachments=%d",
+             kind, addr, len(item["text"]), len(item["attachments"] or []))
+    contact_id = await cw_ensure_contact(client, addr, kind, item["name"])
     if not contact_id:
-        log.error("could not ensure contact for %s", phone)
+        log.error("could not ensure contact for %s", addr)
         return
     conversation_id = await cw_ensure_conversation(client, contact_id)
     if not conversation_id:
@@ -420,7 +474,7 @@ async def handle_inbound(client: httpx.AsyncClient, msg: dict) -> None:
     files = await _inbound_files(client, item) if item["attachments"] else []
     res = await cw_post_message(client, conversation_id, item["text"], files or None)
     if res is None:
-        log.error("could not post message for %s", phone)
+        log.error("could not post message for %s", addr)
     else:
         log.info("posted to conversation %s (contact %s, files=%d)",
                  conversation_id, contact_id, len(files))
@@ -523,13 +577,23 @@ def verify_chatwoot(raw: bytes, headers: dict[str, str]) -> bool:
     return any(hmac.compare_digest(c, sig) for c in candidates)
 
 
-async def _contact_phone(client: httpx.AsyncClient, conversation: dict,
-                         event: dict) -> str | None:
+async def _contact_address(client: httpx.AsyncClient, conversation: dict,
+                           event: dict) -> str | None:
+    """The Signal address (E.164 or ACI) to reply to for this conversation.
+
+    phone_number first; else the contact identifier with either prefix
+    (signal:+E164 for numbered senders, signal-aci:<uuid> for numberless)."""
     meta = conversation.get("meta")
     if isinstance(meta, dict):
         contact = meta.get("contact")
         if isinstance(contact, dict) and contact.get("phone_number"):
             return contact.get("phone_number")
+        if isinstance(contact, dict):
+            ident = contact.get("identifier") or ""
+            if ident.startswith(ACI_IDENTIFIER_PREFIX):
+                return ident[len(ACI_IDENTIFIER_PREFIX):]
+            if ident.startswith(IDENTIFIER_PREFIX):
+                return ident[len(IDENTIFIER_PREFIX):]
     contact_id = conversation.get("contact_id")
     if not contact_id and isinstance(meta, dict):
         c = meta.get("contact")
@@ -545,6 +609,8 @@ async def _contact_phone(client: httpx.AsyncClient, conversation: dict,
     if c.get("phone_number"):
         return c["phone_number"]
     ident = c.get("identifier") or ""
+    if ident.startswith(ACI_IDENTIFIER_PREFIX):
+        return ident[len(ACI_IDENTIFIER_PREFIX):]
     if ident.startswith(IDENTIFIER_PREFIX):
         return ident[len(IDENTIFIER_PREFIX):]
     return None
@@ -617,22 +683,22 @@ async def handle_chatwoot_event(client: httpx.AsyncClient, event: dict) -> None:
     atts = _event_attachments(event)
     if not text and not atts:
         return
-    phone = await _contact_phone(client, conversation, event)
-    if not phone:
-        log.warning("outgoing message: contact phone not resolvable; ignoring")
+    addr = await _contact_address(client, conversation, event)
+    if not addr:
+        log.warning("outgoing message: contact address not resolvable; ignoring")
         return
     attach_uris = await _outbound_attachment_uris(client, atts) if atts else []
-    log.info("outgoing -> %s chars=%d attachments=%d", phone, len(text), len(attach_uris))
+    log.info("outgoing -> %s chars=%d attachments=%d", addr, len(text), len(attach_uris))
     params: dict[str, Any] = {
         "account": SIGNAL_NUMBER,
-        "recipients": [phone],
+        "recipients": [addr],
         "message": text,
     }
     if attach_uris:
         params["attachments"] = attach_uris
     res = await sig_rpc(client, "send", params, timeout=SIG_ATTACH_TIMEOUT)
     if res is None:
-        log.error("signal send failed for %s", phone)
+        log.error("signal send failed for %s", addr)
 
 
 # --------------------------------------------------------------------------

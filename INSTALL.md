@@ -157,8 +157,8 @@ docker run --rm --network chatwoot_default busybox \
 
 | Direction | What happens |
 |---|---|
-| Signal → Chatwoot | SSE event `{"method":"receive","params":{"envelope":{...}}}` → contact lookup by identifier `signal:+E164` (exact match, also matched on phone_number) → existing open conversation in the inbox, else created → `incoming` message posted (JSON for text, multipart `attachments[]` when files are present) |
-| Chatwoot → Signal | inbox webhook `message_created`, `message_type=outgoing`, not private, no `signal_bridge` marker → contact phone → `POST /api/v1/rpc` `{"method":"send","params":{"account":"+E164","recipients":["+E164"],"message":"...","attachments":["data:mime;filename=name;base64,..."]}}` |
+| Signal → Chatwoot | SSE event `{"method":"receive","params":{"envelope":{...}}}` → contact lookup by identifier `signal:+E164` (exact match, also matched on phone_number) — or `signal-aci:<uuid>` for a numberless sender — → existing open conversation in the inbox, else created → `incoming` message posted (JSON for text, multipart `attachments[]` when files are present) |
+| Chatwoot → Signal | inbox webhook `message_created`, `message_type=outgoing`, not private, no `signal_bridge` marker → contact address (`phone_number`, else the identifier after its prefix) → `POST /api/v1/rpc` `{"method":"send","params":{"account":"+E164","recipients":["+E164 or <uuid>"],"message":"...","attachments":["data:mime;filename=name;base64,..."]}}` |
 | Loop guard | bridge posts with `content_attributes.signal_bridge=true`; the webhook handler ignores those plus `private=true` notes |
 
 ### Attachments
@@ -194,10 +194,12 @@ body). With `CHATWOOT_WEBHOOK_SECRET` set, a missing or wrong signature is 403.
 
 ## 7. Limits / known gaps
 
+- **Numberless senders** (Signal Login accounts, ACI only, no phone number) are
+  supported: identity is `signal-aci:<uuid>`, the Chatwoot contact has no
+  `phone_number`, and replies / `getAttachment` are addressed to the UUID
+  (signal-cli accepts a UUID as recipient). Filters accept E.164 or ACI.
 - **Groups are ignored** (1:1 only). `extract_inbound` carries `group` in the
   parsed item but the handler does not use it.
-- A sender with only a UUID (no phone number) is skipped — cannot address by
-  number. Signal sends to a number by default.
 - Signal "sync messages" (your own outgoing, copied back to the daemon) are
   ignored by `env.sync` / `sourceNumber == SIGNAL_NUMBER`.
 - Chatwoot's contact search is a **substring** match; the bridge requires an

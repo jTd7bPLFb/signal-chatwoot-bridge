@@ -76,9 +76,34 @@ def test_extract():
         dataMessage={"message": "hi"})}))
     check("dict source without number -> None", e, None)
 
-    # ACI-only sender
-    check("aci-only sender skipped",
-          bridge.extract_inbound(sse({"envelope": {"sourceUuid": "uuid-1",
+    # ACI-only sender (numberless, Signal Login): accepted now, keyed on the ACI
+    ACI = "4b0e0f7a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+    e = bridge.extract_inbound(sse({"envelope": {"sourceUuid": ACI,
+                                                   "dataMessage": {"message": "hi"}}}))
+    check("aci-only sender -> kind aci", e["kind"], "aci")
+    check("aci-only sender -> addr is the uuid", e["addr"], ACI)
+    check("aci-only sender -> no phone", e["phone"], None)
+    check("aci-only sender -> name falls back to addr", e["name"], ACI)
+
+    # ACI in sourceAddress.uuid, no number anywhere
+    e = bridge.extract_inbound(sse({"envelope": {
+        "sourceAddress": {"uuid": ACI.upper()},
+        "dataMessage": {"message": "hi"}}}))
+    check("sourceAddress.uuid -> lowercased aci", e["addr"], ACI)
+
+    # an E.164 sender with a uuid present keeps the phone as the address
+    e = bridge.extract_inbound(sse({"envelope": {"sourceNumber": "+15557770000",
+                                                   "sourceUuid": ACI,
+                                                   "dataMessage": {"message": "hi"}}}))
+    check("phone wins when both present", (e["kind"], e["addr"]),
+          ("phone", "+15557770000"))
+
+    # a sender with neither a number nor a uuid-shaped identifier -> None
+    check("no number and no uuid -> None",
+          bridge.extract_inbound(sse({"envelope": {"source": "garbage",
+                                                   "dataMessage": {"message": "hi"}}})), None)
+    check("uuid-shaped garbage -> None",
+          bridge.extract_inbound(sse({"envelope": {"sourceUuid": "not-a-uuid",
                                                    "dataMessage": {"message": "hi"}}})), None)
 
     # attachments only

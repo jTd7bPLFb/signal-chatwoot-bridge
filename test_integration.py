@@ -116,7 +116,8 @@ async def cw_attachment(acct: int, mid: int):
 
 # --- fake signal-cli -------------------------------------------------------
 sig = FastAPI()
-SIG = {"sends": [], "sse_events": [], "rpc_calls": [], "connected": asyncio.Event()}
+SIG = {"sends": [], "sse_events": [], "rpc_calls": [], "att_recipients": [],
+       "connected": asyncio.Event()}
 ATT_SIGNAL = {"id": "att-1.jpg", "contentType": "image/jpeg", "filename": "photo.jpg",
               "size": 5}
 ATT_PAYLOAD = b"\xff\xd8\xff\xe0HelloJPEG"
@@ -130,6 +131,7 @@ async def sig_rpc(request: Request):
         SIG["sends"].append(body["params"])
         return {"jsonrpc": "2.0", "id": body.get("id"), "result": {"timestamp": 1}}
     if body.get("method") == "getAttachment":
+        SIG["att_recipients"].append((body.get("params") or {}).get("recipient"))
         return {"jsonrpc": "2.0", "id": body.get("id"),
                 "result": {"data": base64.b64encode(ATT_PAYLOAD).decode()}}
     return {"jsonrpc": "2.0", "id": body.get("id"), "result": None}
@@ -234,6 +236,8 @@ async def main() -> int:
     })
     await asyncio.sleep(0.8)
     check("getAttachment RPC called", SIG["rpc_calls"].count("getAttachment"), 1)
+    check("getAttachment recipient is the phone", SIG["att_recipients"][0],
+          "+15557770000")
     last = CW["messages"][-1]
     check("attachment message is multipart", last.get("multipart", False), True)
     check("one file uploaded", len(last["files"]), 1)
@@ -336,7 +340,61 @@ async def main() -> int:
                                    "x-chatwoot-signature": "00" * 32})
     check("bad signature -> 403", r.status_code, 403)
 
-    # 10. healthz
+    # 10. Numberless (ACI) sender: contact by signal-aci:<uuid>, reply to the UUID
+    ACI = "4b0e0f7a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+    SIG["sse_events"].append({
+        "id": "4",
+        "payload": {"jsonrpc": "2.0", "method": "receive",
+                    "params": {"envelope": {
+                        "sourceUuid": ACI, "sourceName": "",
+                        "dataMessage": {"message": "from a numberless account",
+                                        "timestamp": 1700000003000}}}},
+    })
+    await asyncio.sleep(0.8)
+    check("aci contact created", len(CW["contacts"]), 2)
+    aci_contact = [c for c in CW["contacts"].values()
+                   if c.get("identifier") == f"signal-aci:{ACI}"]
+    check("aci contact found", len(aci_contact), 1)
+    ac = aci_contact[0] if aci_contact else {}
+    check("aci contact has no phone_number", "phone_number" in ac, False)
+    check("aci message posted", CW["messages"][-1]["content"], "from a numberless account")
+
+    # reply to the numberless contact: send must go to the UUID
+    aci_conv = [v for v in CW["conversations"].values() if v["contact_id"] == ac.get("id")]
+    check("aci conversation created", len(aci_conv), 1)
+    aci_ev = {
+        "event": "message_created", "message_type": "outgoing", "private": False,
+        "content": "reply to numberless", "inbox_id": 7,
+        "conversation": {
+            "id": aci_conv[0]["id"] if aci_conv else 0, "inbox_id": 7,
+            "contact_id": ac.get("id"), "meta": {"contact": ac},
+        },
+    }
+    raw, hdr = sign(aci_ev)
+    async with httpx.AsyncClient() as cl:
+        r = await cl.post(f"http://127.0.0.1:{p_br}/chatwoot/webhook", content=raw,
+                          headers=hdr)
+    check("aci webhook accepted", r.status_code, 200)
+    await asyncio.sleep(0.8)
+    sent_aci = [s for s in SIG["sends"] if s["recipients"] == [ACI]]
+    check("send addressed to the uuid", len(sent_aci), 1)
+    check("send text", sent_aci[0]["message"] if sent_aci else None, "reply to numberless")
+
+    # 11. Numberless sender with an attachment: getAttachment recipient is the UUID
+    SIG["sse_events"].append({
+        "id": "5",
+        "payload": {"jsonrpc": "2.0", "method": "receive",
+                    "params": {"envelope": {
+                        "sourceUuid": ACI,
+                        "dataMessage": {"message": "", "timestamp": 1700000004000,
+                                        "attachments": [dict(ATT_SIGNAL, id="att-2.jpg")]}}}},
+    })
+    await asyncio.sleep(0.8)
+    check("getAttachment recipient is the uuid", SIG["att_recipients"][-1], ACI)
+    check("aci attachment message multipart", CW["messages"][-1].get("multipart"), True)
+    check("aci attachment file uploaded", len(CW["messages"][-1].get("files", [])), 1)
+
+    # 12. healthz
     async with httpx.AsyncClient() as cl:
         r = await cl.get(f"http://127.0.0.1:{p_br}/healthz")
     check("healthz", r.json().get("ok"), True)

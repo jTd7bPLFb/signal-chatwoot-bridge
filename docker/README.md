@@ -122,3 +122,6 @@ The `signal-cli-data` volume (keys, session) is untouched by updates.
 - The `signal-cli` container's `command` can be extended with
   `--receive-mode manual` if you ever put a second client on the events
   stream; not needed with a single bridge.
+- Numberless senders (Signal Login, ACI only) are supported and keyed
+  `signal-aci:<uuid>`; `IDENTIFIER_PREFIX`, `ACI_IDENTIFIER_PREFIX`,
+  `IGNORE_SENDERS`, `ALLOW_SENDERS` are pass-through in `.env`.
