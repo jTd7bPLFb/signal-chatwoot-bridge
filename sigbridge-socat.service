@@ -1,0 +1,25 @@
+[Unit]
+Description=socat: Signal-Chatwoot bridge loopback -> Docker gateway
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+# The bridge listens on 127.0.0.1:PORT (host only). Chatwoot runs in Docker and
+# can only reach the host's loopback through the compose network gateway IP,
+# so relay the webhook port there. signal-cli is called by the bridge itself
+# (host-local), so it does not need a forwarder.
+#
+# GATEWAY = gateway of the network the chatwoot rails/sidekiq containers are
+# on, e.g.:
+#   docker network inspect chatwoot_default \
+#     -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}'
+# 172.18.0.1
+GATEWAY=172.18.0.1
+BHOST=127.0.0.1
+PORT=8099
+ExecStart=/usr/bin/socat TCP-LISTEN:${PORT},bind=${GATEWAY},fork,reuseaddr TCP:${BHOST}:${PORT}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,102 @@
+# Signal <-> Chatwoot bridge: compose stack.
+#
+# Services:
+#   signal-cli  - JSON-RPC daemon (native image, no Java), private network only
+#   bridge      - the Python bridge; joins the existing chatwoot network too
+#
+# Run from this directory:
+#   docker compose build
+#   docker compose up -d
+#
+# Registration / linking is interactive and done once, with a TTY:
+#   docker compose run --rm signal-cli -a +E164 register
+#   docker compose run --rm signal-cli -a +E164 verify 123456
+#
+# Nothing is published to the host. The boundary is the compose network:
+# signal-cli has no auth and no TLS, so it is reachable only by the bridge
+# (which is on the same private network), never by anything else.
+
+name: signal-bridge
+
+services:
+  signal-cli:
+    # packaging.gitlab.com image (``signal-cli-native`` = the GraalVM-Linux
+    # build: no Java runtime). Tags are the upstream version with dots replaced
+    # by dashes, plus a packaging revision digit: v0-14-11-1 = signal-cli
+    # 0.14.11. Verified: amd64 + arm64. Bump this tag to update.
+    image: registry.gitlab.com/packaging/signal-cli/signal-cli-native:v0-14-11-1
+    restart: unless-stopped
+    # --http must bind 0.0.0.0 inside the container so the bridge (another
+    # container) can reach it. The daemon has no auth: keep it off any
+    # network other than `private`.
+    command:
+      - daemon
+      - --http
+      - 0.0.0.0:8080
+    volumes:
+      - signal-cli-data:/var/lib/signal-cli
+    tmpfs:
+      # signal-cli needs exec-able /tmp (native libsignal unpacks there).
+      - /tmp:exec
+    networks:
+      - private
+    healthcheck:
+      # The image is Debian-slim: no curl, no wget, no nc (verified: only
+      # bash/dash/perl + coreutils). Use bash's /dev/tcp to probe the port.
+      # A successful TCP connect to 127.0.0.1:8080 means the daemon is up.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && exec 3<&-'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  bridge:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: signal-chatwoot-bridge:local
+    restart: unless-stopped
+    environment:
+      # Chatwoot's own compose names the app service `rails` (and `sidekiq`),
+      # so inside chatwoot_default the API is http://rails:3000. Override if
+      # your project renamed it or Chatwoot is behind a proxy.
+      CHATWOOT_URL: ${CHATWOOT_URL:-http://rails:3000}
+      CHATWOOT_ACCOUNT_ID: ${CHATWOOT_ACCOUNT_ID:-1}
+      CHATWOOT_INBOX_ID: ${CHATWOOT_INBOX_ID}
+      CHATWOOT_TOKEN: ${CHATWOOT_TOKEN}
+      CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET}
+      SIGNAL_URL: http://signal-cli:8080
+      SIGNAL_NUMBER: ${SIGNAL_NUMBER}
+      MAX_ATTACHMENT_MB: ${MAX_ATTACHMENT_MB:-50}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      HOST: 0.0.0.0
+      PORT: 8099
+    depends_on:
+      signal-cli:
+        condition: service_healthy
+    networks:
+      private: {}
+      chatwoot:
+        # The webhook URL Chatwoot calls: http://signal-bridge:8099/chatwoot/webhook
+        aliases:
+          - signal-bridge
+    # CHATWOOT_URL defaults to the Chatwoot compose service name `rails`;
+    # see the environment block above. No healthcheck here: the bridge has no
+    # readiness endpoint that proves the SSE stream works, and the restart
+    # policy covers crashes.
+
+volumes:
+  signal-cli-data:
+    name: signal-cli-data
+
+networks:
+  # Private: signal-cli <-> bridge only.
+  private:
+    name: signal-bridge-private
+    driver: bridge
+    internal: true
+  # The existing Chatwoot compose network, created by the chatwoot project.
+  # docker compose -f ... up will fail if this network does not exist yet.
+  chatwoot:
+    name: chatwoot_default
+    external: true

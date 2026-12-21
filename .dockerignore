@@ -1,0 +1,5 @@
+# Build context for docker/Dockerfile is the parent directory.
+# Only bridge.py and requirements.txt are needed in the image.
+*
+!bridge.py
+!requirements.txt

@@ -1,0 +1,19 @@
+[Unit]
+Description=Signal <-> Chatwoot bridge (API inbox)
+After=network-online.target sigbridge-socat.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/signal-chatwoot-bridge
+EnvironmentFile=/opt/signal-chatwoot-bridge/.env
+ExecStart=/opt/signal-chatwoot-bridge/.venv/bin/python /opt/signal-chatwoot-bridge/bridge.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

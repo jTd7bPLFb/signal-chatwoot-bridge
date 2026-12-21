@@ -1,0 +1,20 @@
+[Unit]
+Description=signal-cli JSON-RPC daemon (HTTP + SSE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=signal
+Group=signal
+Environment=HOME=/var/lib/signal
+Environment=XDG_DATA_HOME=/var/lib/signal/.local/share
+# -a is the registered number (E.164 with +). --http binds loopback only.
+ExecStart=/usr/local/bin/signal-cli -a +E164 daemon --http=127.0.0.1:8082
+Restart=always
+RestartSec=5
+ProtectSystem=full
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
