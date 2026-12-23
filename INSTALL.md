@@ -126,22 +126,45 @@ curl -s http://127.0.0.1:8082/api/v1/check          # or just: curl -v .../api/v
 
 ## 3. Chatwoot API inbox
 
-1. Settings -> Inboxes -> **Add Inbox** -> **API**.
-2. Webhook URL (Chatwoot is in Docker, so it reaches the host through the
-   compose gateway):
+1. Settings -> Inboxes -> **Add Inbox** -> **API**. Give it the webhook URL
+   below and save. The inbox settings page then shows a section titled
+   **API Channel** with four fields: Webhook URL, Webhook Secret, Inbox
+   Identifier, User Identity Validation.
+2. **Webhook URL** (Chatwoot is in Docker, so it reaches the host through the
+   compose gateway; in the docker stack it is `http://signal-bridge:8099/...`):
 
    ```
    http://172.18.0.1:8099/chatwoot/webhook
    ```
 
-3. Optional **HMAC**: enable it, copy the secret into `.env` as
-   `CHATWOOT_WEBHOOK_SECRET`. Chatwoot sends
-   `x-chatwoot-signature = hex(hmac_sha256(secret, raw_body))`; the bridge
-   rejects mismatches with 403. If you leave the secret empty, the bridge
-   accepts unsigned webhooks (put it on loopback/gateway only regardless).
-4. Copy the inbox **id** into `.env` (`CHATWOOT_INBOX_ID`) and a token into
-   `CHATWOOT_TOKEN` (`Authorization: Bearer`; an inbox access token or a user
-   access token — user tokens need Chatwoot >= 4.19).
+### Which Chatwoot field goes where
+
+| Chatwoot | `.env` | Notes |
+|---|---|---|
+| Webhook URL (you typed it) | — | must point at the bridge: `.../chatwoot/webhook` |
+| **Webhook Secret** | `CHATWOOT_WEBHOOK_SECRET` | signs the `message_created` webhook: `X-Chatwoot-Signature: sha256=<hex>` over `{X-Chatwoot-Timestamp}.{raw_body}`. With the secret set, a missing or wrong signature is rejected (403). Leave empty to accept unsigned webhooks. |
+| inbox **id** | `CHATWOOT_INBOX_ID` | the number in the page URL `/app/accounts/1/settings/inboxes/7` -> `7` |
+| Profile settings -> **Access Token** | `CHATWOOT_TOKEN` | a **user** access token, sent as `Authorization: Bearer <token>`. Per user, not per inbox. The user must be an agent who can see this inbox. |
+| **Inbox Identifier** | — | *not used*. This is the Client API id (`/public/api/v1/inboxes/{inbox_identifier}/...`); the bridge uses the Application API. |
+| **User Identity Validation** | — | *not used*. HMAC token for the Client API (widget) auth. |
+
+The access token is not shown on the inbox page: it lives in **Profile
+Settings** (bottom-left avatar) -> Access Token, of an admin/agent of that
+account. `CHATWOOT_ACCOUNT_ID` is the numeric account in the dashboard URL
+(`/app/accounts/1/...`).
+
+If the account page shows an "API channel" access token for the inbox itself,
+that inbox-scoped token is also accepted as `CHATWOOT_TOKEN` (narrower
+privileges: only the API inbox). Either works.
+
+### Verify
+
+```bash
+# 401/403 = wrong token or wrong account id; 200 = fine
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer $CHATWOOT_TOKEN" \
+  "$CHATWOOT_URL/api/v1/accounts/$CHATWOOT_ACCOUNT_ID/inboxes/$CHATWOOT_INBOX_ID"
+```
 
 ## 4. Bridge service
 

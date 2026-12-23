@@ -49,6 +49,29 @@ The compose file gives the `bridge` service the network alias `signal-bridge`
 on `chatwoot_default`; the plain service name `bridge` resolves there too
 (`http://bridge:8099/...`), so either works.
 
+### Which Chatwoot field goes into which `.env` variable
+
+The inbox settings page has an **API Channel** section with Webhook URL, Webhook
+Secret, Inbox Identifier and User Identity Validation. Only the first two are
+for the bridge (plus the inbox id from the URL):
+
+| Chatwoot | `.env` | Notes |
+|---|---|---|
+| Webhook URL | — | you type it: `http://signal-bridge:8099/chatwoot/webhook` |
+| **Webhook Secret** | `CHATWOOT_WEBHOOK_SECRET` | signs `message_created`; wrong/missing is 403 when set. Empty = unsigned accepted. |
+| inbox **id** (page URL `/settings/inboxes/<N>`) | `CHATWOOT_INBOX_ID` | the number, e.g. `7` |
+| Profile Settings -> **Access Token** | `CHATWOOT_TOKEN` | user access token (`Authorization: Bearer`), agent of that account. An inbox-scoped access token works too if the page shows one. |
+| **Inbox Identifier** | — | not used (Client API id) |
+| **User Identity Validation** | — | not used (Client API HMAC) |
+
+Verify from the host:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer $CHATWOOT_TOKEN" \
+  "$CHATWOOT_URL/api/v1/accounts/$CHATWOOT_ACCOUNT_ID/inboxes/$CHATWOOT_INBOX_ID"
+```
+
 ## 3. First-time Signal registration (interactive, once)
 
 `+E164` below is a placeholder for the number in E.164 format: `+` + country
