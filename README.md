@@ -56,7 +56,7 @@ See [`INSTALL.md`](INSTALL.md) — signal-cli 0.14.11 native bundle, systemd uni
 
 ## Requirements
 
-- A phone number that can receive one SMS or voice code (the WhatsApp Cloud API number **cannot** — it is not a phone you can receive codes on). Signal offers a voice-call verification fallback, and the format is E.164: `+` + country code + number, digits only (`+50760001234`, not `+507 6000 1234`).
+- A phone number that can receive one SMS or voice code (the WhatsApp Cloud API number **cannot** — it is not a phone you can receive codes on). Signal offers a voice-call verification fallback (`register -v`/`--voice`, only after an SMS attempt, may ask for a captcha), and the format is E.164: `+` + country code + number, digits only (`+50760001234`, not `+507 6000 1234`).
 - Chatwoot (self-hosted CE works) with an API-channel inbox: inbox id (the number in `/settings/inboxes/<N>`), access token (Profile Settings -> Access Token), webhook URL, and the inbox's Webhook Secret. The API inbox page's **Inbox Identifier** and **User Identity Validation** are Client-API fields and are not used by the bridge.
 - signal-cli 0.14.11 (the daemon's `/api/v1/events` replay and numberless-account linking arrive in 0.14.10+).
 

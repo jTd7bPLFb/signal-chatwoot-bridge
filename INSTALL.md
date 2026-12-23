@@ -60,9 +60,24 @@ Create the service user and register the number as the **primary device**
 ```bash
 useradd -r -m -d /var/lib/signal signal
 sudo -u signal -H signal-cli -a +E164 register       # code by SMS
-# or:  ... register --voice                          # code by voice call
 sudo -u signal -H signal-cli -a +E164 verify 123456
 ```
+
+Notes on registration:
+
+- The `-a +E164` must come **before** the subcommand; options of the
+  subcommand come **after** it: `register --voice`, not `--voice register`.
+  `verify` takes the code only (no `--voice`).
+- **Voice fallback**: `signal-cli -a +E164 register -v` (or `--voice`) asks for
+  the code by voice call instead of SMS. Per the signal-cli manual, voice
+  verification only works **after an SMS attempt has been made** — run plain
+  `register` first, then `register --voice`.
+- If Signal asks for a captcha (`Captcha required for verification`), add
+  `--captcha <token>`: open
+  `https://signalcaptchas.org/registration/generate.html`, solve it,
+  **right-click** the "Open Signal" link -> Copy Link -> use that URL.
+- The voice path is not reliable for every number/version (reported failures:
+  "no call arrives", "Captcha invalid"). It is a fallback, not a guarantee.
 
 Data lives under `/var/lib/signal/.local/share/signal-cli` (HOME of the
 service user).

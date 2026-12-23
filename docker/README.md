@@ -81,12 +81,22 @@ The signal-cli daemon does not expose `register`/`verify` over JSON-RPC, so the
 initial number registration is a one-off interactive `docker compose run`:
 
 ```bash
-# primary device: code arrives by SMS (--voice for a call)
+# primary device: code arrives by SMS
 docker compose run --rm signal-cli -a +E164 register
 
 # decode the JSON line printed above for `verificationCode`, then:
 docker compose run --rm signal-cli -a +E164 verify 123456
 ```
+
+Notes:
+
+- Order matters: `-a +E164` before the subcommand, subcommand options after it.
+- **Voice fallback**: `docker compose run --rm signal-cli -a +E164 register --voice`
+  (`-v`). Per the manual, voice works only **after an SMS attempt** — run plain
+  `register` first. If Signal asks for a captcha, add `--captcha <token>`
+  (solve `https://signalcaptchas.org/registration/generate.html`, right-click
+  the "Open Signal" link -> Copy Link -> use the URL). Not reliable for every
+  number.
 
 Wait for the daemon to be ready only after this: `docker compose up -d` starts
 `signal-cli` first; if the number is not registered/verified the daemon exits
