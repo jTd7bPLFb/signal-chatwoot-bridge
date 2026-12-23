@@ -100,6 +100,15 @@ Notes:
   `https://signalcaptchas.org/registration/generate.html`, right-click the
   "Open Signal" link -> Copy Link -> use the URL). Not reliable for every
   number.
+- **Rate limits (429)**: `Failed to register: [429] Rate Limited
+  (RateLimitException)` (or `StatusCode: 429 (RegistrationRetryException)`) is
+  Signal's registration throttle. Every `register` attempt counts, including
+  the failed "voice too early" one and captcha failures; the lock can kick in
+  after 2-3 attempts. Stop and wait (~1 hour, then a few hours, then 24 h).
+  Retrying in a loop extends the block. Retry once, cleanly: plain `register`
+  must succeed without error (that opens the voice path), wait the minute,
+  then `register --voice` with `--captcha` if asked. The `signalcaptcha://`
+  prefix is stripped by signal-cli automatically.
 
 Wait for the daemon to be ready only after this: `docker compose up -d` starts
 `signal-cli` first; if the number is not registered/verified the daemon exits

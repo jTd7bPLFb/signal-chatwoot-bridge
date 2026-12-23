@@ -80,6 +80,17 @@ Notes on registration:
   **right-click** the "Open Signal" link -> Copy Link -> use that URL.
 - The voice path is not reliable for every number/version (reported failures:
   "no call arrives", "Captcha invalid"). It is a fallback, not a guarantee.
+- **Rate limits (429)**: `Failed to register: [429] Rate Limited (RateLimitException)`
+  (or `StatusCode: 429 (RegistrationRetryException)`) is Signal's own
+  registration throttle. Every `register` attempt counts — including the failed
+  "voice too early" one and captcha failures; reports show the lock after as
+  few as 2-3 attempts. There is no way around it: **stop and wait** (start with
+  ~1 hour, then a few hours, then 24 h). Retrying in a loop can extend the
+  block. When you retry, do one clean attempt: plain `register` must go through
+  without an error (that is what opens the voice path on a landline), wait the
+  full minute, then `register --voice` (plus `--captcha <token>` if asked).
+- The `signalcaptcha://` prefix in the captcha token is stripped by signal-cli
+  automatically — paste the link as copied.
 
 Data lives under `/var/lib/signal/.local/share/signal-cli` (HOME of the
 service user).
