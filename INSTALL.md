@@ -69,9 +69,11 @@ Notes on registration:
   subcommand come **after** it: `register --voice`, not `--voice register`.
   `verify` takes the code only (no `--voice`).
 - **Voice fallback**: `signal-cli -a +E164 register -v` (or `--voice`) asks for
-  the code by voice call instead of SMS. Per the signal-cli manual, voice
-  verification only works **after an SMS attempt has been made** — run plain
-  `register` first, then `register --voice`.
+  the code by voice call instead of SMS. Voice verification only works after an
+  SMS attempt — run plain `register` first, **wait at least a minute**, then
+  `register --voice`. Requesting it too early fails with:
+  `Invalid verification method: Before requesting voice verification you need
+  to request SMS verification and wait a minute.`
 - If Signal asks for a captcha (`Captcha required for verification`), add
   `--captcha <token>`: open
   `https://signalcaptchas.org/registration/generate.html`, solve it,

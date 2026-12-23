@@ -92,10 +92,13 @@ Notes:
 
 - Order matters: `-a +E164` before the subcommand, subcommand options after it.
 - **Voice fallback**: `docker compose run --rm signal-cli -a +E164 register --voice`
-  (`-v`). Per the manual, voice works only **after an SMS attempt** — run plain
-  `register` first. If Signal asks for a captcha, add `--captcha <token>`
-  (solve `https://signalcaptchas.org/registration/generate.html`, right-click
-  the "Open Signal" link -> Copy Link -> use the URL). Not reliable for every
+  (`-v`). Voice only works **after an SMS attempt** — run plain `register`
+  first, **wait at least a minute**, then `register --voice`. Too early fails
+  with `Invalid verification method: Before requesting voice verification you
+  need to request SMS verification and wait a minute.` If Signal asks for a
+  captcha, add `--captcha <token>` (solve
+  `https://signalcaptchas.org/registration/generate.html`, right-click the
+  "Open Signal" link -> Copy Link -> use the URL). Not reliable for every
   number.
 
 Wait for the daemon to be ready only after this: `docker compose up -d` starts
